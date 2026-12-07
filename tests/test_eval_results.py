@@ -53,3 +53,11 @@ def test_the_api_serves_the_real_folder():
     assert rows and all(r["total"] for r in rows)
     assert client.get(f"/api/evals/{rows[0]['id']}").json()["cases"]
     assert client.get("/api/evals/archive/2026-11-23-1358-claude_claude-opus-5-5.json").status_code == 404
+
+
+def test_labels_name_the_platform_for_openai_runs():
+    assert eval_results.label("auto:claude-haiku-5-5->claude-opus-5-5") == "Auto (Haiku → Opus)"
+    assert eval_results.label("claude:claude-opus-5-5") == "Opus 5.5 only"
+    assert eval_results.label("ollama:qwen3:8b") == "qwen3:8b"
+    assert eval_results.label("azure:gpt-5-mini") == "gpt-5-mini only (Azure)"
+    assert eval_results.label("auto-azure:gpt-5-mini->gpt-5") == "Auto, Azure (gpt-5-mini → gpt-5)"

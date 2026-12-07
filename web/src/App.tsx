@@ -9,6 +9,10 @@ const PROVIDER_LABELS: Record<string, string> = {
   auto: "Auto (Haiku → Opus)",
   claude: "Claude (single)",
   ollama: "Ollama (local)",
+  openai: "OpenAI (single)",
+  azure: "Azure OpenAI (single)",
+  "auto-openai": "Auto, OpenAI (fast → strong)",
+  "auto-azure": "Auto, Azure OpenAI (fast → strong)",
 };
 
 const SCENARIOS: Record<string, string> = {

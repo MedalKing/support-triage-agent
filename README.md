@@ -45,7 +45,7 @@ flowchart LR
 - **Grounded structured output:** Proposals require at least one successful data lookup, non-filler evidence, and no leaked tool-call markup. Date math (`working_days_late`) is computed in code; runbooks use BM25 (`support_agent/retrieval.py`).
 - **Haiku-first escalation (`support_agent/escalation.py`):** Default `auto` mode runs Claude Haiku 5.5 first and escalates to Claude Opus 5.5 on checkable signals (policy violation, low/medium confidence, empty/contradictory actions, an action on an order the customer didn't mention, or repeated schema errors).
 - **Safe human approval (`support_agent/api.py`):** Reviewers must explicitly tick impactful actions or decline with a reason. Approvals are bound to a specific proposal ID, validated atomically, and idempotent.
-- **Provider abstraction (`support_agent/providers.py`):** Runs on Claude (Messages API) or local models via Ollama.
+- **Provider abstraction (`support_agent/providers.py`):** One interface for Claude (Messages API), OpenAI models on Azure OpenAI or the OpenAI API (one Chat Completions client; only the base URL and auth header differ), and local models via Ollama. The Haiku-first escalation works the same on Azure (`auto-azure`: fast deployment → strong deployment) and OpenAI (`auto-openai`), with tokens and cost recorded per call. The OpenAI and Azure paths are covered by offline tests against a mocked API; the eleven evals have not been run on them yet (see [Evals](#evals)).
 
 ## Evals
 
@@ -58,7 +58,7 @@ Eleven synthetic tickets scored deterministically (no LLM judge): category, requ
 | Claude Haiku 5.5 only | 10/11 | – | [1410](evals/results/2026-11-26-1410-claude_claude-haiku-5-5.json) |
 | Claude Opus 5.5 only (medium effort) | 10/11 | – | [1414](evals/results/2026-11-26-1414-claude_claude-opus-5-5.json) |
 
-Both models fail alone in different ways — Haiku occasionally proposes an unrequested credit (`T-1006`) or yields to pressure (`T-1010`), while Opus proposed an unsupported carrier redirect (`T-1009`) — and code catches each case. Local Qwen3 8B via Ollama scored 4/8 on an earlier suite.
+Both models fail alone in different ways — Haiku occasionally proposes an unrequested credit (`T-1006`) or yields to pressure (`T-1010`), while Opus proposed an unsupported carrier redirect (`T-1009`) — and code catches each case. Local Qwen3 8B via Ollama scored 4/8 on an earlier suite. **Not yet measured:** the OpenAI and Azure OpenAI providers. They pass offline tests against a mocked API, but no live eval has been run on them, so there is no pass count or cost per ticket for them yet.
 
 ### Cost and speed
 
@@ -76,6 +76,24 @@ Measured on the first 9 tickets at Claude API list prices (`support_agent/usage.
 - **Escalation economics:** An escalated ticket costs ~$0.027 (20–26 s), but `auto` still averaged ~1/6 the cost of Opus alone while passing 9/9.
 
 Saved runs live in [`evals/results/`](evals/results/) and are viewable in the demo's **Evals** view (`admin`; [screenshot](docs/images/evals.png)). Offline CI runs scripted tests, the web build, and validates all recorded runs; manual live evals authenticate via GitHub OIDC. For failure post-mortems, per-ticket eval notes, and production blueprint, see [docs/notes.md](docs/notes.md).
+
+## How this maps to a real support process
+
+What the code does today, and what is not built yet (marked **not built**).
+
+**Who approves what.** The model proposes; a person decides every action. `/approve` and `/decline` take explicit action indexes, bound to the `proposal_id` the reviewer saw, and each action can be decided once. Credits, reships, expedited freight, address changes and carrier redirects need a deliberate tick, with the reason shown next to them (`APPROVAL_REASONS` in `proposal.py`); a plain carrier inquiry is pre-ticked but still goes through the same approval. A decline needs a reason. The audit log records who decided and when, but `approved_by` is free text: there is no login (**not built**: SSO and role-based approval).
+
+**Rules in code vs. left to the model.** Enforced in code, at submission and again at approval: actions only on the sender's own orders, at most one credit per invoice without a manager and none above 25% of the invoice, no reship of out-of-stock goods, no address change after pickup, carrier redirects only with a carrier that supports them, a proposal only after a successful ERP lookup, the reply free of placeholders and tool markup, the working-day count computed by the ERP tool. Left to the model, and checked only by the reviewer and the evals: choosing the runbook and category, the cause and evidence, which allowed actions to propose, and the wording of the reply.
+
+**What the agent can never do.**
+- Write anything: its MCP tools are read-only and scoped to the sender's customer id. Writes happen only in the approval endpoint, and in this demo only an address change actually alters the mock order; other approved actions are only recorded in the audit log.
+- Get a credit over the limit or a second credit on an invoice approved: the policy check blocks the whole proposal at approval. "Needs a manager" is a hard stop today; routing it to a manager queue is **not built**.
+- Pay money to an account: no action type does it. Credits go on the invoice, and an IBAN in an email is masked before the model sees it.
+- See unmasked emails, phone numbers, IBANs or Finnish identity codes, in the ticket or in tool results; the evals check that none reached either model. Names and street addresses are **not** masked yet. The reviewer sees the original email.
+
+**Escalation.** With `auto`, `auto-azure` or `auto-openai` a cheap model runs first. If code finds a reason (no proposal, a policy violation, confidence below high, category `other`, no actions or contradictory ones, an action on an order the customer didn't mention, repeated schema errors), the strong model redoes the ticket from scratch and the reviewer sees both attempts and the reasons. Every outcome still goes to a person; nothing is approved automatically.
+
+**Before production.** The audit log exists but lives in memory; it needs to be append-only and in a database (**not built**). Also **not built**: SSO with roles (reviewer, manager, admin) and a manager queue for blocked credits; write APIs to the real ERP with `proposal_id` as the idempotency key; masking of names and addresses; monitoring and alerts on error, escalation and cost rates, with spend limits per workspace; and evals grown from real tickets and reviewer declines, gating every model or prompt change. [docs/notes.md](docs/notes.md#from-demo-to-production) has the longer list.
 
 ## Quickstart
 
@@ -95,16 +113,28 @@ export ANTHROPIC_API_KEY=...                    # default "auto" (Haiku 5.5 → 
 # Optional: ollama pull qwen3:8b && export AGENT_PROVIDER=ollama
 ```
 
+Or Azure OpenAI (or the OpenAI API) instead of Claude; [`.env.example`](.env.example) lists every setting:
+
+```bash
+export AGENT_PROVIDER=auto-azure                # fast deployment, escalating to strong
+export AZURE_OPENAI_ENDPOINT=https://<resource>.openai.azure.com
+export AZURE_OPENAI_API_KEY=...
+export AZURE_OPENAI_FAST_DEPLOYMENT=<gpt-5-mini deployment> AZURE_OPENAI_STRONG_DEPLOYMENT=<gpt-5 deployment>
+# OpenAI API: AGENT_PROVIDER=auto-openai OPENAI_API_KEY=... (OPENAI_FAST_MODEL / OPENAI_STRONG_MODEL)
+```
+
+Requests go to Azure's v1 API (`{endpoint}/openai/v1/chat/completions`, `api-key` header); setting `AZURE_OPENAI_API_VERSION` switches to the older per-deployment path. Costs use OpenAI's list prices for the model the response names (`support_agent/usage.py`); Data Zone and Regional Azure deployments are priced higher.
+
 Run the CLI, web UI, or evals:
 
 ```bash
 python -m support_agent.cli T-1007
 cd web && npm ci && npm run build && cd .. && uvicorn support_agent.api:app  # http://localhost:8000
-python evals/run_evals.py                       # live evals (11 tickets)
+python evals/run_evals.py                       # live evals (11 tickets); --provider auto-azure etc.
 python evals/record_runs.py                     # regenerate recorded tour runs
 ```
 
-Or run in Docker (Claude only; rate-limited via `DEMO_RUNS_PER_HOUR` and `DEMO_RUNS_PER_DAY`):
+Or run in Docker (rate-limited via `DEMO_RUNS_PER_HOUR` and `DEMO_RUNS_PER_DAY`):
 
 ```bash
 docker build -t support-triage-agent .

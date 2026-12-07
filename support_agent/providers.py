@@ -1,5 +1,5 @@
-"""Model providers behind one small interface, so the same agent loop runs on Claude or a
-local model via Ollama.
+"""Model providers behind one small interface, so the same agent loop runs on Claude, on
+OpenAI models (the OpenAI API or Azure OpenAI) or on a local model via Ollama.
 
 Each provider keeps the conversation in its own wire format; the agent loop only sees
 `Turn`, `ToolCall` and `ToolResult`.
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import time
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -204,10 +205,192 @@ class OllamaProvider:
         self.messages.append({"role": "user", "content": text})
 
 
+OPENAI_BASE_URL = "https://api.openai.com/v1"
+OPENAI_FAST_MODEL = "gpt-5-mini"
+OPENAI_STRONG_MODEL = "gpt-5"
+RETRY_STATUS = {429, 500, 502, 503, 504}
+
+
+@dataclass
+class OpenAIEndpoint:
+    """Where a Chat Completions request goes, and how it authenticates."""
+    url: str
+    headers: dict[str, str]
+    params: dict[str, str] = field(default_factory=dict)
+    send_model: bool = True  # Azure's deployments path names the model in the URL instead
+
+
+def openai_endpoint(base_url: str | None = None, api_key: str | None = None) -> OpenAIEndpoint:
+    """The OpenAI API, or any server that speaks its Chat Completions API (OPENAI_BASE_URL)."""
+    base = (base_url or os.environ.get("OPENAI_BASE_URL") or OPENAI_BASE_URL).rstrip("/")
+    key = api_key or os.environ.get("OPENAI_API_KEY")
+    if not key:
+        raise ProviderError("Set OPENAI_API_KEY to use the OpenAI provider.")
+    return OpenAIEndpoint(f"{base}/chat/completions", {"Authorization": f"Bearer {key}"})
+
+
+def azure_endpoint(deployment: str, endpoint: str | None = None, api_key: str | None = None,
+                   api_version: str | None = None) -> OpenAIEndpoint:
+    """Azure OpenAI. Without an API version this is the v1 API ({endpoint}/openai/v1), where the
+    deployment name goes in the request body like a model name. With AZURE_OPENAI_API_VERSION it
+    is the older {endpoint}/openai/deployments/{deployment}?api-version=... path."""
+    base = (endpoint or os.environ.get("AZURE_OPENAI_ENDPOINT") or "").rstrip("/")
+    key = api_key or os.environ.get("AZURE_OPENAI_API_KEY")
+    if not base or not key:
+        raise ProviderError("Set AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_KEY to use Azure OpenAI.")
+    if base.endswith("/openai/v1"):  # the endpoint was given with the v1 path already
+        base = base[: -len("/openai/v1")]
+    version = api_version or os.environ.get("AZURE_OPENAI_API_VERSION")
+    headers = {"api-key": key}
+    if version:
+        return OpenAIEndpoint(f"{base}/openai/deployments/{deployment}/chat/completions", headers,
+                              {"api-version": version}, send_model=False)
+    return OpenAIEndpoint(f"{base}/openai/v1/chat/completions", headers)
+
+
+class OpenAIProvider:
+    """OpenAI models through the Chat Completions API: on the OpenAI API or on Azure OpenAI.
+
+    Both speak the same request and response format; only the URL and the auth header differ
+    (see openai_endpoint and azure_endpoint). On Azure, `model` is the deployment name. Prompt
+    caching is automatic on both, so there is nothing to turn on; cached input is counted.
+    """
+
+    def __init__(self, model: str, endpoint: OpenAIEndpoint, label: str = "openai",
+                 effort: str | None = None, http: httpx.Client | None = None, retries: int = 2) -> None:
+        self.model = model
+        self.endpoint = endpoint
+        self.name = f"{label}:{model}"
+        # Only reasoning models take reasoning_effort, so it is sent only when set.
+        self.effort = effort if effort is not None else os.environ.get("OPENAI_REASONING_EFFORT") or None
+        self.http = http or _shared_http_client()
+        self.retries = retries
+        self.usage: list[CallUsage] = []
+
+    def start(self, system: str, user: str, tools: list[ToolSpec]) -> None:
+        # Strict mode (structured outputs) needs every property required and no extra ones,
+        # which submit_proposal's hand-written schema already is. The MCP tools are not strict.
+        self.tools = [
+            {"type": "function", "function": {"name": t.name, "description": t.description,
+                                              "parameters": t.input_schema,
+                                              **({"strict": True} if t.strict else {})}}
+            for t in tools
+        ]
+        self.messages: list[dict[str, Any]] = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+
+    def _post(self, body: dict[str, Any]) -> httpx.Response:
+        """POST with a couple of retries on rate limits and server errors, like the Anthropic SDK."""
+        for attempt in range(self.retries + 1):
+            try:
+                r = self.http.post(self.endpoint.url, params=self.endpoint.params,
+                                   headers=self.endpoint.headers, json=body)
+            except httpx.HTTPError as e:
+                if attempt < self.retries:
+                    time.sleep(0.5 * 2 ** attempt)
+                    continue
+                raise ProviderError(f"Could not reach the OpenAI API: {e}") from e
+            if r.status_code in RETRY_STATUS and attempt < self.retries:
+                try:
+                    wait = float(r.headers.get("retry-after", ""))
+                except ValueError:
+                    wait = 0.5 * 2 ** attempt + random.random() / 4
+                time.sleep(min(wait, 20))
+                continue
+            return r
+        raise AssertionError("unreachable")
+
+    def step(self) -> Turn:
+        body: dict[str, Any] = {
+            "messages": self.messages,
+            "tools": self.tools,
+            "max_completion_tokens": 16000,
+            **({"model": self.model} if self.endpoint.send_model else {}),
+            **({"reasoning_effort": self.effort} if self.effort else {}),
+        }
+        started = time.perf_counter()
+        r = self._post(body)
+        if r.status_code >= 400:
+            raise ProviderError(f"OpenAI API error {r.status_code}: {_error_message(r)}")
+        try:
+            data = r.json()
+            choice = data["choices"][0]
+            message = choice["message"]
+            finish = choice.get("finish_reason")
+            calls = [self._parse_call(tc) for tc in message.get("tool_calls") or []]
+            text = message.get("content") or ""
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
+            raise ProviderError(f"Unexpected response from the OpenAI API: {r.text[:200]}") from e
+
+        u = data.get("usage") or {}
+        cached = (u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
+        self.usage.append(CallUsage(
+            data.get("model") or self.model, (u.get("prompt_tokens") or 0) - cached,
+            u.get("completion_tokens") or 0, 0, cached, round(time.perf_counter() - started, 3)))
+        if message.get("refusal"):
+            raise ProviderError("The model declined this request.")
+        if finish == "content_filter":
+            raise ProviderError("The response was stopped by the content filter.")
+        if finish == "length":
+            raise ProviderError("The response hit max_completion_tokens before finishing.")
+        # Only the fields a request may carry back, so the next request is valid.
+        self.messages.append({"role": "assistant", "content": message.get("content"),
+                              **({"tool_calls": message["tool_calls"]} if message.get("tool_calls") else {})})
+        return Turn(text=text, tool_calls=calls)
+
+    @staticmethod
+    def _parse_call(tc: dict[str, Any]) -> ToolCall:
+        fn = tc["function"]
+        try:
+            args = json.loads(fn.get("arguments") or "{}")
+        except json.JSONDecodeError:
+            args = {"_unparsed": fn.get("arguments")}
+        if not isinstance(args, dict):
+            args = {"_unparsed": args}
+        return ToolCall(id=tc["id"], name=str(fn["name"]), arguments=args)
+
+    def add_tool_results(self, results: list[ToolResult]) -> None:
+        # Chat Completions has no error flag on a tool result; the text says what went wrong.
+        for r in results:
+            self.messages.append({"role": "tool", "tool_call_id": r.call.id, "content": r.content})
+
+    def add_user_message(self, text: str) -> None:
+        self.messages.append({"role": "user", "content": text})
+
+
+def _error_message(r: httpx.Response) -> str:
+    try:
+        error = r.json()["error"]
+        return str(error.get("message") or error)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return r.text[:200]
+
+
+def openai_provider(model: str | None = None) -> OpenAIProvider:
+    model = model or os.environ.get("OPENAI_MODEL", OPENAI_STRONG_MODEL)
+    return OpenAIProvider(model, openai_endpoint(), "openai")
+
+
+def azure_provider(deployment: str | None = None) -> OpenAIProvider:
+    deployment = deployment or os.environ.get("AZURE_OPENAI_DEPLOYMENT")
+    if not deployment:
+        raise ProviderError("Set AZURE_OPENAI_DEPLOYMENT to the name of your Azure OpenAI deployment.")
+    return OpenAIProvider(deployment, azure_endpoint(deployment), "azure")
+
+
+PROVIDER_NAMES = ("auto", "claude", "ollama", "openai", "azure", "auto-openai", "auto-azure")
+
+
 def make_provider(name: str | None = None) -> Provider:
     name = (name or os.environ.get("AGENT_PROVIDER", "claude")).lower()
     if name == "claude":
         return ClaudeProvider()
     if name == "ollama":
         return OllamaProvider()
-    raise ValueError(f"unknown provider {name!r}; use 'auto', 'claude' or 'ollama'")
+    if name == "openai":
+        return openai_provider()
+    if name == "azure":
+        return azure_provider()
+    raise ValueError(f"unknown provider {name!r}; use one of {', '.join(PROVIDER_NAMES)}")
