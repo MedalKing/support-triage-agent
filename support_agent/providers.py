@@ -206,8 +206,8 @@ class OllamaProvider:
 
 
 OPENAI_BASE_URL = "https://api.openai.com/v1"
-OPENAI_FAST_MODEL = "gpt-5-mini"
-OPENAI_STRONG_MODEL = "gpt-5"
+OPENAI_FAST_MODEL = "gpt-6-luna"
+OPENAI_STRONG_MODEL = "gpt-6.2-sol"
 RETRY_STATUS = {429, 500, 502, 503, 504}
 
 

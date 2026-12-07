@@ -25,7 +25,7 @@ def short_name(model: str) -> str:
 
 def label(provider: str) -> str:
     """"claude:claude-haiku-5-5" -> "Haiku 5.5 only", "auto:..." -> "Auto (Haiku → Opus)",
-    "azure:gpt-5-mini" -> "gpt-5-mini only (Azure)", "auto-azure:a->b" -> "Auto, Azure (a → b)"."""
+    "azure:gpt-4.1-mini" -> "gpt-4.1-mini only (Azure)", "auto-azure:a->b" -> "Auto, Azure (a → b)"."""
     kind, _, rest = provider.partition(":")
     platform = {"openai": "OpenAI", "azure": "Azure"}
     if kind == "auto":  # Claude; the family names are enough here

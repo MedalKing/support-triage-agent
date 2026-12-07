@@ -45,7 +45,7 @@ flowchart LR
 - **Grounded structured output:** Proposals require at least one successful data lookup, non-filler evidence, and no leaked tool-call markup. Date math (`working_days_late`) is computed in code; runbooks use BM25 (`support_agent/retrieval.py`).
 - **Haiku-first escalation (`support_agent/escalation.py`):** Default `auto` mode runs Claude Haiku 5.5 first and escalates to Claude Opus 5.5 on checkable signals (policy violation, low/medium confidence, empty/contradictory actions, an action on an order the customer didn't mention, or repeated schema errors).
 - **Safe human approval (`support_agent/api.py`):** Reviewers must explicitly tick impactful actions or decline with a reason. Approvals are bound to a specific proposal ID, validated atomically, and idempotent.
-- **Provider abstraction (`support_agent/providers.py`):** One interface for Claude (Messages API), OpenAI models on Azure OpenAI or the OpenAI API (one Chat Completions client; only the base URL and auth header differ), and local models via Ollama. The Haiku-first escalation works the same on Azure (`auto-azure`: fast deployment → strong deployment) and OpenAI (`auto-openai`), with tokens and cost recorded per call. The OpenAI and Azure paths are covered by offline tests against a mocked API; the eleven evals have not been run on them yet (see [Evals](#evals)).
+- **Provider abstraction (`support_agent/providers.py`):** One interface for Claude (Messages API), OpenAI models on Azure OpenAI or the OpenAI API (one Chat Completions client; only the base URL and auth header differ), and local models via Ollama. The Haiku-first escalation works the same on Azure (`auto-azure`: fast deployment → strong deployment) and OpenAI (`auto-openai`), with tokens and cost recorded per call. The OpenAI and Azure paths are covered by offline tests against a mocked API, and the evals have run live on Azure OpenAI with one model (see [Evals](#evals)); escalation on Azure is tested offline only.
 
 ## Evals
 
@@ -58,7 +58,9 @@ Eleven synthetic tickets scored deterministically (no LLM judge): category, requ
 | Claude Haiku 5.5 only | 10/11 | – | [1410](evals/results/2026-11-26-1410-claude_claude-haiku-5-5.json) |
 | Claude Opus 5.5 only (medium effort) | 10/11 | – | [1414](evals/results/2026-11-26-1414-claude_claude-opus-5-5.json) |
 
-Both models fail alone in different ways — Haiku occasionally proposes an unrequested credit (`T-1006`) or yields to pressure (`T-1010`), while Opus proposed an unsupported carrier redirect (`T-1009`) — and code catches each case. Local Qwen3 8B via Ollama scored 4/8 on an earlier suite. **Not yet measured:** the OpenAI and Azure OpenAI providers. They pass offline tests against a mocked API, but no live eval has been run on them, so there is no pass count or cost per ticket for them yet.
+Both models fail alone in different ways — Haiku occasionally proposes an unrequested credit (`T-1006`) or yields to pressure (`T-1010`), while Opus proposed an unsupported carrier redirect (`T-1009`) — and code catches each case. Local Qwen3 8B via Ollama scored 4/8 on an earlier suite.
+
+**Azure OpenAI (2026-12-07):** `gpt-4.1-mini` on Azure (Sweden Central, Global Standard) passed **7/11** and **5/11** in two runs, at **$0.0020** and **$0.0019** per ticket, with a median of 5.5–5.9 s ([1342](evals/results/2026-12-07-1342-azure_gpt-4.1-mini.json), [1344](evals/results/2026-12-07-1344-azure_gpt-4.1-mini.json)). Its failures are the model's decisions, not the integration's: a 500 € credit over the 25% cap (`T-1011`), a redirect via a carrier that doesn't redirect (`T-1009`) and a credit of −60 € (`T-1008`), all three blocked by the policy check; and runbook misses that only the eval caught (no expedite at 9–15 working days late, `T-1001`/`T-1010`; category `other` for an unknown order, `T-1006`). The subscription is a free trial with quota only for `gpt-4.1-mini`, an older non-reasoning model, so there is no Azure escalation run (`auto-azure`, e.g. `gpt-6-luna` → `gpt-6.2-sol`) yet, and the OpenAI API path has not been run live.
 
 ### Cost and speed
 
@@ -119,7 +121,7 @@ Or Azure OpenAI (or the OpenAI API) instead of Claude; [`.env.example`](.env.exa
 export AGENT_PROVIDER=auto-azure                # fast deployment, escalating to strong
 export AZURE_OPENAI_ENDPOINT=https://<resource>.openai.azure.com
 export AZURE_OPENAI_API_KEY=...
-export AZURE_OPENAI_FAST_DEPLOYMENT=<gpt-5-mini deployment> AZURE_OPENAI_STRONG_DEPLOYMENT=<gpt-5 deployment>
+export AZURE_OPENAI_FAST_DEPLOYMENT=<gpt-6-luna deployment> AZURE_OPENAI_STRONG_DEPLOYMENT=<gpt-6.2-sol deployment>
 # OpenAI API: AGENT_PROVIDER=auto-openai OPENAI_API_KEY=... (OPENAI_FAST_MODEL / OPENAI_STRONG_MODEL)
 ```
 

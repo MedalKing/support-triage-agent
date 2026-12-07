@@ -6,6 +6,8 @@ The same list is on the demo's admin-only Evals page.
 
 | Run | When | Passed | Escalated | Cost per ticket | Median time | Prompt cache |
 | --- | --- | --- | --- | --- | --- | --- |
+| [gpt-4.1-mini only (Azure)](2026-12-07-1344-azure_gpt-4.1-mini.json) | 2026-12-07 13:44 | 5/11 | 0 | $0.0019 | 5.9 s | on |
+| [gpt-4.1-mini only (Azure)](2026-12-07-1342-azure_gpt-4.1-mini.json) | 2026-12-07 13:42 | 7/11 | 0 | $0.0020 | 5.5 s | on |
 | [Opus 5.5 only](2026-11-26-1414-claude_claude-opus-5-5.json) | 2026-11-26 14:14 | 10/11 | 0 | $0.0434 | 12.7 s | on |
 | [Haiku 5.5 only](2026-11-26-1410-claude_claude-haiku-5-5.json) | 2026-11-26 14:10 | 10/11 | 0 | $0.0011 | 8.6 s | on |
 | [Auto (Haiku → Opus)](2026-11-26-1407-auto_claude-haiku-5-5_to_claude-opus-5-5.json) | 2026-11-26 14:07 | 11/11 | 1 | $0.0048 | 10.1 s | on |
