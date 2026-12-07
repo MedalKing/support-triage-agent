@@ -292,7 +292,7 @@ class OpenAIProvider:
                     time.sleep(0.5 * 2 ** attempt)
                     continue
                 raise ProviderError(f"Could not reach the OpenAI API: {e}") from e
-            if r.status_code in RETRY_STATUS and attempt < self.retries:
+            if r.status_code in RETRY_STATUS and attempt < self.retries and not _out_of_credit(r):
                 try:
                     wait = float(r.headers.get("retry-after", ""))
                 except ValueError:
@@ -358,6 +358,14 @@ class OpenAIProvider:
 
     def add_user_message(self, text: str) -> None:
         self.messages.append({"role": "user", "content": text})
+
+
+def _out_of_credit(r: httpx.Response) -> bool:
+    """A 429 for an exhausted balance or quota, which waiting won't fix (unlike a rate limit)."""
+    try:
+        return r.json()["error"].get("type") == "insufficient_quota"
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
 
 
 def _error_message(r: httpx.Response) -> str:

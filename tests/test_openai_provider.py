@@ -165,6 +165,17 @@ def test_rate_limits_are_retried(monkeypatch):
     assert p.step().text == "ok" and len(seen) == 2
 
 
+def test_an_exhausted_balance_is_not_retried(monkeypatch):
+    monkeypatch.setattr(providers.time, "sleep", lambda s: None)
+    out = httpx.Response(429, json={"error": {"message": "You have no credits remaining.", "type": "insufficient_quota"}})
+    http, seen = recording(out, completion(content="ok", finish="stop"))
+    p = OpenAIProvider("gpt-5", openai_endpoint(api_key="k"), http=http)
+    p.start("sys", "ticket", TOOLS)
+    with pytest.raises(ProviderError, match="429: You have no credits remaining"):
+        p.step()
+    assert len(seen) == 1
+
+
 def test_unparseable_arguments_reach_the_agent_loop_instead_of_crashing():
     bad = {"id": "call_9", "type": "function", "function": {"name": "get_order", "arguments": "{not json"}}
     http, _ = recording(completion(tool_calls=[bad]))
