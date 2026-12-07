@@ -6,6 +6,10 @@ The same list is on the demo's admin-only Evals page.
 
 | Run | When | Passed | Escalated | Cost per ticket | Median time | Prompt cache |
 | --- | --- | --- | --- | --- | --- | --- |
+| [gpt-6.2-sol only (OpenAI)](2026-12-07-1707-openai_gpt-6.2-sol.json) | 2026-12-07 17:07 | 11/11 | 0 | $0.0124 | 15.5 s | on |
+| [gpt-6-luna only (OpenAI)](2026-12-07-1704-openai_gpt-6-luna.json) | 2026-12-07 17:04 | 11/11 | 0 | $0.0008 | 7.4 s | on |
+| [gpt-4.1-mini only (Azure)](2026-12-07-1703-azure_gpt-4.1-mini.json) | 2026-12-07 17:03 | 6/11 | 0 | $0.0025 | 9.8 s | on |
+| [Auto, OpenAI (gpt-6-luna → gpt-6.2-sol)](2026-12-07-1703-auto-openai_gpt-6-luna_to_gpt-6.2-sol.json) | 2026-12-07 17:03 | 11/11 | 0 | $0.0007 | 7.8 s | on |
 | [gpt-4.1-mini only (Azure)](2026-12-07-1344-azure_gpt-4.1-mini.json) | 2026-12-07 13:44 | 5/11 | 0 | $0.0019 | 5.9 s | on |
 | [gpt-4.1-mini only (Azure)](2026-12-07-1342-azure_gpt-4.1-mini.json) | 2026-12-07 13:42 | 7/11 | 0 | $0.0020 | 5.5 s | on |
 | [Opus 5.5 only](2026-11-26-1414-claude_claude-opus-5-5.json) | 2026-11-26 14:14 | 10/11 | 0 | $0.0434 | 12.7 s | on |

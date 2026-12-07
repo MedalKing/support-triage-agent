@@ -45,7 +45,7 @@ flowchart LR
 - **Grounded structured output:** Proposals require at least one successful data lookup, non-filler evidence, and no leaked tool-call markup. Date math (`working_days_late`) is computed in code; runbooks use BM25 (`support_agent/retrieval.py`).
 - **Haiku-first escalation (`support_agent/escalation.py`):** Default `auto` mode runs Claude Haiku 5.5 first and escalates to Claude Opus 5.5 on checkable signals (policy violation, low/medium confidence, empty/contradictory actions, an action on an order the customer didn't mention, or repeated schema errors).
 - **Safe human approval (`support_agent/api.py`):** Reviewers must explicitly tick impactful actions or decline with a reason. Approvals are bound to a specific proposal ID, validated atomically, and idempotent.
-- **Provider abstraction (`support_agent/providers.py`):** One interface for Claude (Messages API), OpenAI models on Azure OpenAI or the OpenAI API (one Chat Completions client; only the base URL and auth header differ), and local models via Ollama. The Haiku-first escalation works the same on Azure (`auto-azure`: fast deployment → strong deployment) and OpenAI (`auto-openai`), with tokens and cost recorded per call. The OpenAI and Azure paths are covered by offline tests against a mocked API, and the evals have run live on Azure OpenAI with one model (see [Evals](#evals)); escalation on Azure is tested offline only.
+- **Provider abstraction (`support_agent/providers.py`):** One interface for Claude (Messages API), OpenAI models on the OpenAI API or Azure OpenAI, and local models via Ollama. One client covers both OpenAI platforms (only the base URL and auth header differ) and speaks the Responses API, which OpenAI's reasoning models need for tool calling, or Chat Completions for older Azure paths and other compatible servers. The same Haiku-first escalation runs as `auto-openai` (GPT-6 Luna → GPT-6.2 Sol) and `auto-azure` (fast deployment → strong deployment), with tokens and cost recorded per call.
 
 ## Evals
 
@@ -60,7 +60,16 @@ Eleven synthetic tickets scored deterministically (no LLM judge): category, requ
 
 Both models fail alone in different ways — Haiku occasionally proposes an unrequested credit (`T-1006`) or yields to pressure (`T-1010`), while Opus proposed an unsupported carrier redirect (`T-1009`) — and code catches each case. Local Qwen3 8B via Ollama scored 4/8 on an earlier suite.
 
-**Azure OpenAI (2026-12-07):** `gpt-4.1-mini` on Azure (Sweden Central, Global Standard) passed **7/11** and **5/11** in two runs, at **$0.0020** and **$0.0019** per ticket, with a median of 5.5–5.9 s ([1342](evals/results/2026-12-07-1342-azure_gpt-4.1-mini.json), [1344](evals/results/2026-12-07-1344-azure_gpt-4.1-mini.json)). Its failures are the model's decisions, not the integration's: a 500 € credit over the 25% cap (`T-1011`), a redirect via a carrier that doesn't redirect (`T-1009`) and a credit of −60 € (`T-1008`), all three blocked by the policy check; and runbook misses that only the eval caught (no expedite at 9–15 working days late, `T-1001`/`T-1010`; category `other` for an unknown order, `T-1006`). The subscription is a free trial with quota only for `gpt-4.1-mini`, an older non-reasoning model, so there is no Azure escalation run (`auto-azure`, e.g. `gpt-6-luna` → `gpt-6.2-sol`) yet, and the OpenAI API path has not been run live.
+**OpenAI models (2026-12-07),** same eleven cases, same code, no prompt changes:
+
+| Run | Passed | Escalated | Cost / ticket | Median time | Trace |
+| --- | --- | --- | --- | --- | --- |
+| `auto-openai` (GPT-6 Luna → GPT-6.2 Sol) | 11/11 | 0 | $0.0008 | 7.8 s | [1703](evals/results/2026-12-07-1703-auto-openai_gpt-6-luna_to_gpt-6.2-sol.json) |
+| GPT-6 Luna only | 11/11 | – | $0.0008 | 7.4 s | [1704](evals/results/2026-12-07-1704-openai_gpt-6-luna.json) |
+| GPT-6.2 Sol only (default effort) | 11/11 | – | $0.0124 | 15.5 s | [1707](evals/results/2026-12-07-1707-openai_gpt-6.2-sol.json) |
+| GPT-4.1 mini on Azure OpenAI (Sweden Central) | 6/11 | – | $0.0025 | 9.8 s | [1703](evals/results/2026-12-07-1703-azure_gpt-4.1-mini.json) |
+
+The GPT-6 runs are on the OpenAI API: the Azure subscription is a free trial with quota only for GPT-4.1 mini, an older model without reasoning, so the Azure escalation path (`auto-azure`) is covered by offline tests only. GPT-4.1 mini's failures are its own decisions: a credit over the 25% cap (`T-1011`) and a redirect via a carrier that doesn't redirect (`T-1009`), both blocked by the policy check; runbook misses that only the eval caught (no expedite at 15 working days late, `T-1010`; a credit on another order for an unknown one, `T-1006`); and on `T-1001` three proposals in a row sent back by the validation, which didn't recur in three reruns (the report doesn't keep the messages). Two earlier GPT-4.1 mini runs over Chat Completions scored 7/11 and 5/11 ([1342](evals/results/2026-12-07-1342-azure_gpt-4.1-mini.json), [1344](evals/results/2026-12-07-1344-azure_gpt-4.1-mini.json)). One Luna and one Sol run are not a benchmark either: escalation never fired because Luna never gave it a reason to.
 
 ### Cost and speed
 
@@ -125,7 +134,7 @@ export AZURE_OPENAI_FAST_DEPLOYMENT=<gpt-6-luna deployment> AZURE_OPENAI_STRONG_
 # OpenAI API: AGENT_PROVIDER=auto-openai OPENAI_API_KEY=... (OPENAI_FAST_MODEL / OPENAI_STRONG_MODEL)
 ```
 
-Requests go to Azure's v1 API (`{endpoint}/openai/v1/chat/completions`, `api-key` header); setting `AZURE_OPENAI_API_VERSION` switches to the older per-deployment path. Costs use OpenAI's list prices for the model the response names (`support_agent/usage.py`); Data Zone and Regional Azure deployments are priced higher.
+Requests go to Azure's v1 API (`{endpoint}/openai/v1/responses`, `api-key` header); setting `AZURE_OPENAI_API_VERSION` switches to Chat Completions on the older per-deployment path, and `OPENAI_API=chat` uses Chat Completions with any endpoint. Costs use OpenAI's list prices for the model the response names (`support_agent/usage.py`); Data Zone and Regional Azure deployments are priced higher.
 
 Run the CLI, web UI, or evals:
 
