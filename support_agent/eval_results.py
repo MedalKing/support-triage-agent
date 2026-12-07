@@ -17,15 +17,26 @@ DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 TIME = re.compile(r"(?:^|-)(\d{2})(\d{2})-")  # "2026-11-26-1236-..." or, inside a dated folder, "1236-..."
 
 
-def label(provider: str) -> str:
-    """"claude:claude-haiku-5-5" -> "Haiku 5.5 only", "auto:..." -> "Auto (Haiku → Opus)"."""
-    if provider.startswith("auto:"):
-        return "Auto (Haiku → Opus)"
-    model = provider.split(":", 1)[-1]
+def short_name(model: str) -> str:
+    """"claude-haiku-5-5" -> "Haiku 5.5"; any other model name stays as it is."""
     m = re.fullmatch(r"claude-([a-z]+)-(\d+)-(\d+)", model)
-    if m:
-        return f"{m[1].capitalize()} {m[2]}.{m[3]} only"
-    return model
+    return f"{m[1].capitalize()} {m[2]}.{m[3]}" if m else model
+
+
+def label(provider: str) -> str:
+    """"claude:claude-haiku-5-5" -> "Haiku 5.5 only", "auto:..." -> "Auto (Haiku → Opus)",
+    "azure:gpt-4.1-mini" -> "gpt-4.1-mini only (Azure)", "auto-azure:a->b" -> "Auto, Azure (a → b)"."""
+    kind, _, rest = provider.partition(":")
+    platform = {"openai": "OpenAI", "azure": "Azure"}
+    if kind == "auto":  # Claude; the family names are enough here
+        fast, _, strong = rest.partition("->")
+        return f"Auto ({short_name(fast).split()[0]} → {short_name(strong).split()[0]})"
+    if kind.startswith("auto-"):
+        fast, _, strong = rest.partition("->")
+        return f"Auto, {platform.get(kind[5:], kind[5:])} ({fast} → {strong})"
+    if kind in platform:
+        return f"{rest} only ({platform[kind]})"
+    return f"{short_name(rest or provider)} only" if kind == "claude" else (rest or provider)
 
 
 def _reports(root: Path = RESULTS_DIR) -> list[Path]:

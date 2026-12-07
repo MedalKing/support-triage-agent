@@ -28,7 +28,8 @@ from typing import Any, Callable, Literal
 
 from .agent import TraceStep, TriageResult, triage, usage_of
 from .erp import ERP
-from .providers import ClaudeProvider, Provider, ProviderError, make_provider
+from .providers import (OPENAI_FAST_MODEL, OPENAI_STRONG_MODEL, ClaudeProvider, Provider, ProviderError,
+                        azure_provider, make_provider, openai_provider)
 
 FAST_MODEL = "claude-haiku-5-5"
 STRONG_MODEL = "claude-opus-5-5"
@@ -142,17 +143,43 @@ def final_attempt(trace: list[TraceStep]) -> list[TraceStep]:
     return trace[marks[-1] + 1:] if marks else trace
 
 
-def auto_label() -> str:
-    fast = os.environ.get("CLAUDE_FAST_MODEL", FAST_MODEL)
-    strong = os.environ.get("CLAUDE_STRONG_MODEL", STRONG_MODEL)
-    return f"auto:{fast}->{strong}"
+def escalation_pair(name: str = "auto") -> tuple[str, str]:
+    """The fast and the strong model (on Azure: deployment) for an escalating provider name."""
+    if name == "auto":
+        return (os.environ.get("CLAUDE_FAST_MODEL", FAST_MODEL),
+                os.environ.get("CLAUDE_STRONG_MODEL", STRONG_MODEL))
+    if name == "auto-openai":
+        return (os.environ.get("OPENAI_FAST_MODEL", OPENAI_FAST_MODEL),
+                os.environ.get("OPENAI_STRONG_MODEL", OPENAI_STRONG_MODEL))
+    if name == "auto-azure":
+        fast = os.environ.get("AZURE_OPENAI_FAST_DEPLOYMENT")
+        strong = os.environ.get("AZURE_OPENAI_STRONG_DEPLOYMENT")
+        if not fast or not strong:
+            raise ProviderError("Set AZURE_OPENAI_FAST_DEPLOYMENT and AZURE_OPENAI_STRONG_DEPLOYMENT "
+                                "to use auto-azure.")
+        return fast, strong
+    raise ValueError(f"{name!r} is not an escalating provider")
+
+
+ESCALATING = {"auto": ClaudeProvider, "auto-openai": openai_provider, "auto-azure": azure_provider}
+
+
+def auto_label(name: str = "auto") -> str:
+    """"auto:claude-haiku-5-5->claude-opus-5-5", or "auto-azure:<fast>-><strong>" on Azure."""
+    fast, strong = escalation_pair(name)
+    return f"{name}:{fast}->{strong}"
 
 
 async def run_triage(ticket: dict[str, Any], erp: ERP, provider: str | None = None,
                      as_of: date | None = None,
                      transport: Literal["inprocess", "stdio"] = "inprocess") -> TriageResult:
-    """Triage with a provider by name: auto (default: fast model, escalating), claude or ollama."""
+    """Triage with a provider by name. The escalating ones run a fast model first and redo
+    unclear tickets with a strong one: auto (default: Claude Haiku -> Opus), auto-openai and
+    auto-azure. The others run one model: claude, openai, azure or ollama."""
     name = (provider or os.environ.get("AGENT_PROVIDER", "auto")).lower()
-    if name == "auto":
-        return await triage_with_escalation(ticket, erp, as_of=as_of, transport=transport)
+    if name in ESCALATING:
+        fast, strong = escalation_pair(name)
+        build = ESCALATING[name]
+        return await triage_with_escalation(ticket, erp, lambda: build(fast), lambda: build(strong),
+                                            as_of=as_of, transport=transport)
     return await triage(ticket, make_provider(name), erp, transport, as_of=as_of)

@@ -3,6 +3,8 @@
     python evals/run_evals.py                        # auto: Haiku, escalating to Opus; needs ANTHROPIC_API_KEY
     python evals/run_evals.py --provider claude      # one model (CLAUDE_MODEL, default Opus); a few cents
     python evals/run_evals.py --provider ollama      # needs a running Ollama
+    python evals/run_evals.py --provider auto-azure  # Azure OpenAI, fast deployment escalating to strong
+    python evals/run_evals.py --provider openai      # one OpenAI model (OPENAI_MODEL)
 
 Besides the per-case checks, every case also checks that no personal data from the ticket
 or the ERP reached the model. Results are written to evals/results/.
@@ -25,7 +27,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from support_agent.agent import DEMO_TODAY, load_tickets  # noqa: E402
-from support_agent.escalation import auto_label, final_attempt, run_triage  # noqa: E402
+from support_agent.escalation import ESCALATING, auto_label, final_attempt, run_triage  # noqa: E402
 from support_agent.proposal import reply_problems  # noqa: E402
 from support_agent.usage import summarize  # noqa: E402
 from support_agent.eval_results import RESULTS_DIR, write_index  # noqa: E402
@@ -107,11 +109,18 @@ def run_totals(rows: list[dict]) -> dict:
     }
 
 
+def prompt_cache(provider_name: str) -> bool | None:
+    """Claude caches when CLAUDE_PROMPT_CACHE allows; OpenAI and Azure always cache; Ollama doesn't."""
+    if provider_name in ("auto", "claude"):
+        return os.environ.get("CLAUDE_PROMPT_CACHE", "1") != "0"
+    return None if provider_name == "ollama" else True
+
+
 async def main(provider_name: str, out_path: str | None) -> int:
     cases = yaml.safe_load((HERE / "cases.yaml").read_text(encoding="utf-8"))
     tickets = {t["id"]: t for t in load_tickets()}
     rows = []
-    provider_label = auto_label() if provider_name == "auto" else make_provider(provider_name).name
+    provider_label = auto_label(provider_name) if provider_name in ESCALATING else make_provider(provider_name).name
     for case in cases:
         escalation, usage, seconds = None, None, None
         try:
@@ -146,7 +155,7 @@ async def main(provider_name: str, out_path: str | None) -> int:
     out = Path(out_path) if out_path else HERE / "results" / f"{datetime.now():%Y-%m-%d-%H%M}-{provider_label.replace(':', '_').replace('->', '_to_')}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({"provider": provider_label, "as_of": DEMO_TODAY.isoformat(), "passed": n_pass,
-                               "escalated": n_esc, "totals": totals, "prompt_cache": os.environ.get("CLAUDE_PROMPT_CACHE", "1") != "0",
+                               "escalated": n_esc, "totals": totals, "prompt_cache": prompt_cache(provider_name),
                                "total": len(rows), "cases": rows}, indent=2), encoding="utf-8")
     print(f"wrote {out}")
     if out.resolve().is_relative_to(RESULTS_DIR.resolve()):
@@ -156,7 +165,7 @@ async def main(provider_name: str, out_path: str | None) -> int:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--provider", default="auto", help="auto (default), claude or ollama")
+    parser.add_argument("--provider", default="auto", help="auto (default), claude, ollama, openai, azure, auto-openai or auto-azure")
     parser.add_argument("--out", help="write the report here instead of evals/results/")
     args = parser.parse_args()
     sys.exit(anyio.run(main, args.provider, args.out))

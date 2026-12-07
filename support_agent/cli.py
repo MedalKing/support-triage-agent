@@ -1,6 +1,6 @@
 """Triage a ticket from the command line.
 
-    python -m support_agent.cli T-1001 [--provider auto|claude|ollama]
+    python -m support_agent.cli T-1001 [--provider auto|claude|ollama|openai|azure|auto-openai|auto-azure]
     python -m support_agent.cli --list
 """
 
@@ -20,7 +20,7 @@ from .providers import ProviderError
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("ticket_id", nargs="?")
-    parser.add_argument("--provider", default=None, help="auto (default: Haiku, escalating to Opus), claude or ollama")
+    parser.add_argument("--provider", default=None, help="auto (default: Haiku, escalating to Opus), claude, ollama, openai, azure, auto-openai or auto-azure")
     parser.add_argument("--list", action="store_true", help="list the sample tickets")
     args = parser.parse_args()
 

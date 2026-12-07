@@ -15,7 +15,8 @@ own proposals and their own audit log, so visitors never see or undo each other'
 
 Public use (set by environment variables):
 - DEMO_ACCESS_CODE: live runs need this code; recorded runs stay open to everyone.
-- DEMO_PROVIDERS: which providers the page offers (default "auto,claude,ollama").
+- DEMO_PROVIDERS: which providers the page offers (default "auto,claude,ollama"; openai, azure,
+  auto-openai and auto-azure can be added).
 - DEMO_RUNS_PER_HOUR: live runs per visitor per hour (default 10).
 - DEMO_RUNS_PER_DAY: live runs for everyone together per UTC day (default 200), a cost cap.
 There is no login, so `approved_by` is whatever the caller sends.

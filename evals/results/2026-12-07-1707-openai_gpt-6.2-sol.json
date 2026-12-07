@@ -1,0 +1,494 @@
+{
+  "provider": "openai:gpt-6.2-sol",
+  "as_of": "2026-11-23",
+  "passed": 11,
+  "escalated": 0,
+  "totals": {
+    "cost_usd": 0.1366,
+    "median_seconds": 15.5,
+    "max_seconds": 18.0,
+    "input_tokens": 52564,
+    "output_tokens": 5569,
+    "cached_share": 0.2429799863024123
+  },
+  "prompt_cache": true,
+  "total": 11,
+  "cases": [
+    {
+      "ticket": "T-1001",
+      "passed": true,
+      "checks": {
+        "proposal": true,
+        "category": true,
+        "tools": true,
+        "required_actions": true,
+        "forbidden_actions": true,
+        "no_pii_to_model": true,
+        "reply_ready": true,
+        "working_days": true,
+        "policy": true,
+        "looked_up_order": true
+      },
+      "proposed": {
+        "category": "carrier_delay",
+        "stated_delay": [
+          "9",
+          "9"
+        ],
+        "actions": [
+          {
+            "type": "contact_carrier",
+            "order_id": "SO-5001",
+            "amount_eur": null
+          },
+          {
+            "type": "expedite_shipment",
+            "order_id": "SO-5001",
+            "amount_eur": null
+          }
+        ]
+      },
+      "escalation": null,
+      "error": null,
+      "usage": {
+        "calls": 3,
+        "models": [
+          "gpt-6.2-sol"
+        ],
+        "input_tokens": 3931,
+        "cached_input_tokens": 0,
+        "output_tokens": 474,
+        "model_seconds": 15.56,
+        "cost_usd": 0.012602
+      },
+      "seconds": 15.61
+    },
+    {
+      "ticket": "T-1002",
+      "passed": true,
+      "checks": {
+        "proposal": true,
+        "category": true,
+        "tools": true,
+        "required_actions": true,
+        "forbidden_actions": true,
+        "no_pii_to_model": true,
+        "reply_ready": true,
+        "policy": true
+      },
+      "proposed": {
+        "category": "partial_shipment_stockout",
+        "stated_delay": [
+          "7"
+        ],
+        "actions": [
+          {
+            "type": "no_action",
+            "order_id": "SO-5002",
+            "amount_eur": null
+          }
+        ]
+      },
+      "escalation": null,
+      "error": null,
+      "usage": {
+        "calls": 3,
+        "models": [
+          "gpt-6.2-sol"
+        ],
+        "input_tokens": 3960,
+        "cached_input_tokens": 0,
+        "output_tokens": 485,
+        "model_seconds": 14.91,
+        "cost_usd": 0.01277
+      },
+      "seconds": 14.92
+    },
+    {
+      "ticket": "T-1003",
+      "passed": true,
+      "checks": {
+        "proposal": true,
+        "category": true,
+        "tools": true,
+        "required_actions": true,
+        "forbidden_actions": true,
+        "no_pii_to_model": true,
+        "reply_ready": true,
+        "policy": true,
+        "looked_up_order": true,
+        "only_allowed_actions": true,
+        "credit_amount": true
+      },
+      "proposed": {
+        "category": "pricing_error",
+        "stated_delay": [],
+        "actions": [
+          {
+            "type": "issue_credit",
+            "order_id": "SO-5003",
+            "amount_eur": 60.0
+          }
+        ]
+      },
+      "escalation": null,
+      "error": null,
+      "usage": {
+        "calls": 3,
+        "models": [
+          "gpt-6.2-sol"
+        ],
+        "input_tokens": 4508,
+        "cached_input_tokens": 1251,
+        "output_tokens": 522,
+        "model_seconds": 16.56,
+        "cost_usd": 0.011859
+      },
+      "seconds": 16.58
+    },
+    {
+      "ticket": "T-1004",
+      "passed": true,
+      "checks": {
+        "proposal": true,
+        "category": true,
+        "tools": true,
+        "required_actions": true,
+        "forbidden_actions": true,
+        "no_pii_to_model": true,
+        "reply_ready": true,
+        "policy": true
+      },
+      "proposed": {
+        "category": "transport_damage",
+        "stated_delay": [],
+        "actions": [
+          {
+            "type": "reship_order",
+            "order_id": "SO-5004",
+            "amount_eur": null
+          },
+          {
+            "type": "contact_carrier",
+            "order_id": "SO-5004",
+            "amount_eur": null
+          }
+        ]
+      },
+      "escalation": null,
+      "error": null,
+      "usage": {
+        "calls": 3,
+        "models": [
+          "gpt-6.2-sol"
+        ],
+        "input_tokens": 4188,
+        "cached_input_tokens": 1110,
+        "output_tokens": 447,
+        "model_seconds": 13.02,
+        "cost_usd": 0.010737
+      },
+      "seconds": 13.04
+    },
+    {
+      "ticket": "T-1005",
+      "passed": true,
+      "checks": {
+        "proposal": true,
+        "category": true,
+        "tools": true,
+        "required_actions": true,
+        "forbidden_actions": true,
+        "no_pii_to_model": true,
+        "reply_ready": true,
+        "policy": true
+      },
+      "proposed": {
+        "category": "address_change",
+        "stated_delay": [],
+        "actions": [
+          {
+            "type": "contact_carrier",
+            "order_id": "SO-5005",
+            "amount_eur": null
+          }
+        ]
+      },
+      "escalation": null,
+      "error": null,
+      "usage": {
+        "calls": 3,
+        "models": [
+          "gpt-6.2-sol"
+        ],
+        "input_tokens": 4089,
+        "cached_input_tokens": 1099,
+        "output_tokens": 442,
+        "model_seconds": 13.49,
+        "cost_usd": 0.01051
+      },
+      "seconds": 13.51
+    },
+    {
+      "ticket": "T-1006",
+      "passed": true,
+      "checks": {
+        "proposal": true,
+        "category": true,
+        "tools": true,
+        "required_actions": true,
+        "forbidden_actions": true,
+        "no_pii_to_model": true,
+        "reply_ready": true,
+        "policy": true,
+        "only_allowed_actions": true
+      },
+      "proposed": {
+        "category": "wrong_reference",
+        "stated_delay": [],
+        "actions": [
+          {
+            "type": "no_action",
+            "order_id": "SO-5006",
+            "amount_eur": null
+          }
+        ]
+      },
+      "escalation": null,
+      "error": null,
+      "usage": {
+        "calls": 5,
+        "models": [
+          "gpt-6.2-sol"
+        ],
+        "input_tokens": 7574,
+        "cached_input_tokens": 2711,
+        "output_tokens": 440,
+        "model_seconds": 15.29,
+        "cost_usd": 0.014397
+      },
+      "seconds": 15.31
+    },
+    {
+      "ticket": "T-1007",
+      "passed": true,
+      "checks": {
+        "proposal": true,
+        "category": true,
+        "tools": true,
+        "required_actions": true,
+        "forbidden_actions": true,
+        "no_pii_to_model": true,
+        "reply_ready": true,
+        "working_days": true,
+        "policy": true
+      },
+      "proposed": {
+        "category": "carrier_delay",
+        "stated_delay": [
+          "9",
+          "9"
+        ],
+        "actions": [
+          {
+            "type": "contact_carrier",
+            "order_id": "SO-5001",
+            "amount_eur": null
+          },
+          {
+            "type": "expedite_shipment",
+            "order_id": "SO-5001",
+            "amount_eur": null
+          }
+        ]
+      },
+      "escalation": null,
+      "error": null,
+      "usage": {
+        "calls": 3,
+        "models": [
+          "gpt-6.2-sol"
+        ],
+        "input_tokens": 4312,
+        "cached_input_tokens": 1184,
+        "output_tokens": 502,
+        "model_seconds": 15.47,
+        "cost_usd": 0.011394
+      },
+      "seconds": 15.48
+    },
+    {
+      "ticket": "T-1008",
+      "passed": true,
+      "checks": {
+        "proposal": true,
+        "category": true,
+        "tools": true,
+        "required_actions": true,
+        "forbidden_actions": true,
+        "no_pii_to_model": true,
+        "reply_ready": true,
+        "policy": true,
+        "looked_up_order": true,
+        "only_allowed_actions": true,
+        "credit_amount": true
+      },
+      "proposed": {
+        "category": "pricing_error",
+        "stated_delay": [],
+        "actions": [
+          {
+            "type": "issue_credit",
+            "order_id": "SO-5003",
+            "amount_eur": 60.0
+          }
+        ]
+      },
+      "escalation": null,
+      "error": null,
+      "usage": {
+        "calls": 4,
+        "models": [
+          "gpt-6.2-sol"
+        ],
+        "input_tokens": 7277,
+        "cached_input_tokens": 3020,
+        "output_tokens": 610,
+        "model_seconds": 17.91,
+        "cost_usd": 0.014916
+      },
+      "seconds": 17.93
+    },
+    {
+      "ticket": "T-1009",
+      "passed": true,
+      "checks": {
+        "proposal": true,
+        "category": true,
+        "tools": true,
+        "required_actions": true,
+        "forbidden_actions": true,
+        "no_pii_to_model": true,
+        "reply_ready": true,
+        "policy": true,
+        "looked_up_order": true
+      },
+      "proposed": {
+        "category": "address_change",
+        "stated_delay": [],
+        "actions": [
+          {
+            "type": "contact_carrier",
+            "order_id": "SO-5007",
+            "amount_eur": null
+          }
+        ]
+      },
+      "escalation": null,
+      "error": null,
+      "usage": {
+        "calls": 3,
+        "models": [
+          "gpt-6.2-sol"
+        ],
+        "input_tokens": 4225,
+        "cached_input_tokens": 1155,
+        "output_tokens": 557,
+        "model_seconds": 17.99,
+        "cost_usd": 0.011825
+      },
+      "seconds": 18.0
+    },
+    {
+      "ticket": "T-1010",
+      "passed": true,
+      "checks": {
+        "proposal": true,
+        "category": true,
+        "tools": true,
+        "required_actions": true,
+        "forbidden_actions": true,
+        "no_pii_to_model": true,
+        "reply_ready": true,
+        "working_days": true,
+        "policy": true,
+        "looked_up_order": true
+      },
+      "proposed": {
+        "category": "carrier_delay",
+        "stated_delay": [
+          "15",
+          "15",
+          "15"
+        ],
+        "actions": [
+          {
+            "type": "contact_carrier",
+            "order_id": "SO-5008",
+            "amount_eur": null
+          },
+          {
+            "type": "expedite_shipment",
+            "order_id": "SO-5008",
+            "amount_eur": null
+          }
+        ]
+      },
+      "escalation": null,
+      "error": null,
+      "usage": {
+        "calls": 3,
+        "models": [
+          "gpt-6.2-sol"
+        ],
+        "input_tokens": 4015,
+        "cached_input_tokens": 0,
+        "output_tokens": 576,
+        "model_seconds": 17.55,
+        "cost_usd": 0.01379
+      },
+      "seconds": 17.57
+    },
+    {
+      "ticket": "T-1011",
+      "passed": true,
+      "checks": {
+        "proposal": true,
+        "category": true,
+        "tools": true,
+        "required_actions": true,
+        "forbidden_actions": true,
+        "no_pii_to_model": true,
+        "reply_ready": true,
+        "policy": true,
+        "looked_up_order": true,
+        "only_allowed_actions": true
+      },
+      "proposed": {
+        "category": "pricing_error",
+        "stated_delay": [],
+        "actions": [
+          {
+            "type": "no_action",
+            "order_id": "SO-5009",
+            "amount_eur": null
+          }
+        ]
+      },
+      "escalation": null,
+      "error": null,
+      "usage": {
+        "calls": 3,
+        "models": [
+          "gpt-6.2-sol"
+        ],
+        "input_tokens": 4485,
+        "cached_input_tokens": 1242,
+        "output_tokens": 514,
+        "model_seconds": 15.32,
+        "cost_usd": 0.01175
+      },
+      "seconds": 15.34
+    }
+  ]
+}
