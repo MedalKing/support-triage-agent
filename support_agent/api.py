@@ -218,15 +218,17 @@ def recorded_triage(ticket_id: str, s: Session = Depends(session)) -> dict[str, 
     """A saved run, loaded into this visitor's session so it can be reviewed and approved."""
     ticket = tickets.get(ticket_id)
     path = RECORDED_DIR / f"{ticket_id}.json"
-    if ticket is None or not path.exists():
+    if ticket is None:
         raise HTTPException(404, "no recorded run for this ticket")
     result = s.results.get(ticket_id)
     if result is not None and result.proposal is not None:
         # Coming back to a ticket keeps the proposal the reviewer worked on, recorded or live,
         # and what was decided on it; only the policy check is redone, since approvals on
         # other tickets may have changed the answer.
-        result.policy_violations = check_policy(result.proposal, ticket["customer_id"], s.erp, result.proposal_id)
+        result.review(ticket["customer_id"], s.erp)
         return result.to_dict()
+    if not path.exists():
+        raise HTTPException(404, "no recorded run for this ticket")
     result = load_recorded(ticket, json.loads(path.read_text(encoding="utf-8")), s.erp)
     s.results[ticket_id] = result
     return result.to_dict()
@@ -246,8 +248,7 @@ def load_recorded(ticket: dict[str, Any], saved: dict[str, Any], erp: ERP) -> Tr
         [TraceStep(t["kind"], t["name"], t["detail"]) for t in saved["trace"]], redactor,
         escalation=saved.get("escalation"), recorded=True, saved_redactions=saved.get("redactions"),
     )
-    if proposal is not None:  # policy is checked again against this visitor's ERP
-        result.policy_violations = check_policy(proposal, ticket["customer_id"], erp, result.proposal_id)
+    result.review(ticket["customer_id"], erp)
     result.error = saved.get("error")
     result.usage, result.seconds = saved.get("usage", []), saved.get("seconds")  # what the recording cost
     return result

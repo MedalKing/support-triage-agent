@@ -79,3 +79,15 @@ def test_an_escalation_counts_as_changed_only_when_real_actions_differ():
     assert real_actions({"actions": [nothing, credit]}) != real_actions({"actions": [nothing]})
     # The tour's escalation step needs a recording where the stronger model really changed something.
     assert any(e["changed"] for e in recorded_escalations().values())
+
+
+def test_recording_cannot_override_current_policy_or_supply_its_own_credit_terms():
+    saved, _ = loaded("T-1003")
+    saved["proposal"]["customer_reply"] = "We have issued €59."
+    checked = load_recorded(TICKETS["T-1003"], saved, ERP())
+    assert "60.00 EUR" in checked.proposal.customer_reply
+    assert "€59" not in checked.proposal.customer_reply
+    saved["proposal"]["actions"][0]["amount_eur"] = 59
+    saved["proposal"]["category"] = "other"
+    blocked = load_recorded(TICKETS["T-1003"], saved, ERP())
+    assert "60.00 EUR" in str(blocked.policy_violations)

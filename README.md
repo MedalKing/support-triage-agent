@@ -31,7 +31,7 @@ flowchart LR
     M <-->|"read-only, scoped to sender"| E["MCP server<br/>orders · shipments · stock · prices · runbooks"]
     M -->|submit_proposal| V
     subgraph trusted["Code (enforces rules)"]
-        V["Validate proposal<br/>schema · evidence · reply check"] --> P["Policy check<br/>duplicate credit · 25% cap · stock · pickup · redirect · customer"]
+        V["Validate proposal<br/>schema · evidence · reply check"] --> P["Policy check<br/>exact pricing credit · duplicate credit · 25% cap · stock · pickup · redirect · customer"]
     end
     P --> H{"Human review"}
     H --> W["Simulated write<br/>+ audit log"]
@@ -41,7 +41,7 @@ flowchart LR
 
 - **Read-only, customer-scoped MCP tools (`support_agent/erp_server.py`):** No write tools exist for the model. Another customer's order looks identical to a missing one.
 - **PII redaction (`support_agent/redact.py`):** Emails, phone numbers, IBANs, and Finnish identity codes are replaced with placeholders (`[EMAIL_1]`, etc.) in both incoming emails and tool outputs. Replies containing any placeholder are rejected back to the model.
-- **Policy in code, not prompts (`support_agent/proposal.py`):** Enforced on both proposal submission and approval — blocks duplicate credits on the same invoice without a manager, credits above 25% of the invoice, out-of-stock reships, post-pickup address changes, unsupported carrier redirects, and cross-customer actions.
+- **Policy in code, not prompts (`support_agent/proposal.py`):** Enforced on both proposal submission and approval — blocks incorrect pricing corrections, duplicate credits on the same invoice without a manager, credits above 25% of the invoice, out-of-stock reships, post-pickup address changes, unsupported carrier redirects, and cross-customer actions.
 - **Grounded structured output:** Proposals require at least one successful data lookup, non-filler evidence, and no leaked tool-call markup. Date math (`working_days_late`) is computed in code; runbooks use BM25 (`support_agent/retrieval.py`).
 - **Haiku-first escalation (`support_agent/escalation.py`):** Default `auto` mode runs Claude Haiku 5.5 first and escalates to Claude Opus 5.5 on checkable signals (policy violation, low/medium confidence, empty/contradictory actions, an action on an order the customer didn't mention, or repeated schema errors).
 - **Safe human approval (`support_agent/api.py`):** Reviewers must explicitly tick impactful actions or decline with a reason. Approvals are bound to a specific proposal ID, validated atomically, and idempotent.
@@ -94,7 +94,11 @@ What the code does today, and what is not built yet (marked **not built**).
 
 **Who approves what.** The model proposes; a person decides every action. `/approve` and `/decline` take explicit action indexes, bound to the `proposal_id` the reviewer saw, and each action can be decided once. Credits, reships, expedited freight, address changes and carrier redirects need a deliberate tick, with the reason shown next to them (`APPROVAL_REASONS` in `proposal.py`); a plain carrier inquiry is pre-ticked but still goes through the same approval. A decline needs a reason. The audit log records who decided and when, but `approved_by` is free text: there is no login (**not built**: SSO and role-based approval).
 
-**Rules in code vs. left to the model.** Enforced in code, at submission and again at approval: actions only on the sender's own orders, at most one credit per invoice without a manager and none above 25% of the invoice, no reship of out-of-stock goods, no address change after pickup, carrier redirects only with a carrier that supports them, a proposal only after a successful ERP lookup, the reply free of placeholders and tool markup, the working-day count computed by the ERP tool. Left to the model, and checked only by the reviewer and the evals: choosing the runbook and category, the cause and evidence, which allowed actions to propose, and the wording of the reply.
+**Pricing disputes.** On live runs, replay and approval, the policy uses the unique ERP price list valid on the order date (inclusive endpoints). It reconciles the invoice with its lines and calculates the difference in decimal euros for each SKU and quantity. An expired list or a price mismatch triggers verification even if the model changes the category. A missing price, conflicting quote, ambiguous date range or mixed overcharge and undercharge requires manual review. A pricing correction must be one exact credit per order because each action can be approved separately. The 25% limit and duplicate check still apply. Other credits on correctly priced orders keep their normal limits.
+
+For pricing disputes, the review screen drafts the amount, approval language and any related actions from the checked proposal. Unrelated credits retain their original draft. The model's original wording remains in the trace. Blocked proposals and declined actions hold the draft for inspection. No reply is sent automatically.
+
+**Rules in code vs. left to the model.** Enforced in code, at submission and again at approval: actions only on the sender's own orders, an exact ERP-verified pricing correction, at most one credit per invoice without a manager and none above 25% of the invoice, no reship of out-of-stock goods, no address change after pickup, carrier redirects only with a carrier that supports them, a proposal only after a successful ERP lookup, the reply free of placeholders and tool markup, the working-day count computed by the ERP tool. Left to the model, and checked only by the reviewer and the evals: choosing the runbook and category, the cause and evidence, which allowed actions to propose, and the wording of the reply.
 
 **What the agent can never do.**
 - Write anything: its MCP tools are read-only and scoped to the sender's customer id. Writes happen only in the approval endpoint, and in this demo only an address change actually alters the mock order; other approved actions are only recorded in the audit log.
