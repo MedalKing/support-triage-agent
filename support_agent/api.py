@@ -218,7 +218,7 @@ def recorded_triage(ticket_id: str, s: Session = Depends(session)) -> dict[str, 
     """A saved run, loaded into this visitor's session so it can be reviewed and approved."""
     ticket = tickets.get(ticket_id)
     path = RECORDED_DIR / f"{ticket_id}.json"
-    if ticket is None or not path.exists():
+    if ticket is None:
         raise HTTPException(404, "no recorded run for this ticket")
     result = s.results.get(ticket_id)
     if result is not None and result.proposal is not None:
@@ -227,6 +227,8 @@ def recorded_triage(ticket_id: str, s: Session = Depends(session)) -> dict[str, 
         # other tickets may have changed the answer.
         result.review(ticket["customer_id"], s.erp)
         return result.to_dict()
+    if not path.exists():
+        raise HTTPException(404, "no recorded run for this ticket")
     result = load_recorded(ticket, json.loads(path.read_text(encoding="utf-8")), s.erp)
     s.results[ticket_id] = result
     return result.to_dict()

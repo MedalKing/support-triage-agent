@@ -191,6 +191,7 @@ def pricing_correction(order: dict[str, Any], erp: Any, category: Category) -> D
         raise ValueError("missing pricing data")
     invoiced = correction = Decimal(0)
     below_list = False
+    quote_conflict = False
     for line in order["lines"]:
         qty = line["qty"]
         if type(qty) is not int or qty <= 0:
@@ -198,8 +199,10 @@ def pricing_correction(order: dict[str, Any], erp: Any, category: Category) -> D
         charged = money(line["unit_price_eur"])
         valid = money(prices[line["sku"]])
         if "quoted_unit_price_eur" in order:
-            if len(order["lines"]) != 1 or money(order["quoted_unit_price_eur"]) != valid:
-                raise ValueError("ambiguous or conflicting quote")
+            quote = money(order["quoted_unit_price_eur"])
+            if charged > quote and quote != valid:
+                raise ValueError("possible overcharge against a different quote")
+            quote_conflict |= len(order["lines"]) != 1 or quote != valid
         invoiced += charged * qty
         if charged < valid:
             below_list = True
@@ -208,6 +211,8 @@ def pricing_correction(order: dict[str, Any], erp: Any, category: Category) -> D
     # Relabelling an expired-list or overpriced order must not bypass verification.
     if not correction and category != "pricing_error" and applied == prices["price_list_id"]:
         return None
+    if quote_conflict:
+        raise ValueError("ambiguous or conflicting quote")
     if below_list:
         raise ValueError("below-list line requires manual review")
     if not isinstance(order.get("invoice_id"), str) or not order["invoice_id"].strip():
@@ -218,13 +223,21 @@ def pricing_correction(order: dict[str, Any], erp: Any, category: Category) -> D
 
 
 def check_policy(proposal: Proposal, ticket_customer_id: str, erp: Any, proposal_id: str | None = None) -> list[str]:
-    """Return policy violations. Violating actions are blocked in the UI and at the approval API.
+    """Approval uses the same policy evaluation as draft review."""
+    problems, _ = evaluate_policy(proposal, ticket_customer_id, erp, proposal_id)
+    return problems
+
+
+def evaluate_policy(proposal: Proposal, ticket_customer_id: str, erp: Any,
+                    proposal_id: str | None) -> tuple[list[str], bool]:
+    """Return violations and whether the draft needs verified pricing terms.
 
     Credits: an order that already has an approved credit from another proposal (another
     ticket, or an earlier run of this one) needs a manager for the next one, whatever the
     amounts. A first credit must stay within the cap, counting all its actions together.
     """
     problems = []
+    pricing = proposal.category == "pricing_error"
     credits: dict[str, list[Decimal]] = defaultdict(list)
     for action in proposal.actions:
         if action.type == "no_action":
@@ -280,6 +293,7 @@ def check_policy(proposal: Proposal, ticket_customer_id: str, erp: Any, proposal
             problems.append(f"issue_credit: cannot verify invoice or pricing for {order_id}; needs manual review")
             continue
         if expected is not None:
+            pricing = True
             # Approval is per action. Even a correctly summed split could be paid in part.
             if expected <= 0:
                 problems.append(f"issue_credit: no verified overcharge on {order_id}")
@@ -289,4 +303,4 @@ def check_policy(proposal: Proposal, ticket_customer_id: str, erp: Any, proposal
         if proposed > MAX_AGENT_CREDIT_SHARE * invoice:
             problems.append(f"issue_credit: {proposed:.2f} EUR on {order_id} exceeds "
                             f"{MAX_AGENT_CREDIT_SHARE:.0%} of the invoice ({invoice:.2f} EUR); needs a manager")
-    return problems
+    return problems, pricing

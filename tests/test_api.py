@@ -305,3 +305,38 @@ def test_live_credit_reply_uses_checked_amount(client, monkeypatch):
     reply = body["proposal"]["customer_reply"]
     assert "60.00 EUR" in reply and "approval" in reply and "fifty-nine" not in reply
     assert client.get("/api/audit").json() == []
+
+
+def test_live_only_stale_proposal_can_be_rechecked_and_declined(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(api, "RECORDED_DIR", tmp_path)
+    path = "/api/tickets/T-1003/recorded"
+    assert client.get(path).status_code == 404
+    body = triage(client, monkeypatch, CREDIT)
+    erp = api.sessions[client.cookies[api.COOKIE]].erp
+    del erp._data["price_lists"]["PL-2026-Q4"]["BOX-HD-500"]
+    assert approve(client, body["proposal_id"], [0]).status_code == 422
+    reopened = client.get(path).json()
+    assert reopened["proposal_id"] == body["proposal_id"] and reopened["policy_violations"]
+    assert decline(client, body["proposal_id"], [0], reason="missing price").status_code == 200
+
+
+def test_pricing_draft_includes_related_actions(client, monkeypatch):
+    body = triage(client, monkeypatch, CREDIT, CARRIER)
+    reply = body["proposal"]["customer_reply"]
+    assert "60.00 EUR" in reply and "contacting the carrier" in reply
+
+
+def test_no_credit_does_not_promise_manager_escalation(client, monkeypatch):
+    body = triage(client, monkeypatch, {**NO_ACTION, "order_id": "SO-5006"})
+    reply = body["proposal"]["customer_reply"]
+    assert "No credit has been confirmed" in reply and "manager will" not in reply
+
+
+def test_damage_draft_retains_ticket_context(client, monkeypatch):
+    reply = "We will ask the carrier about the damaged boxes and propose a 5 EUR credit."
+    actions = [{**a, "order_id": "SO-5006"} for a in ({**CREDIT, "amount_eur": 5}, CARRIER)]
+    use_script(monkeypatch, [[("get_order", {"order_id": "SO-5006"})],
+                             [("submit_proposal", proposal(category="transport_damage", actions=actions,
+                                                           customer_reply=reply))]])
+    body = client.post("/api/tickets/T-1003/triage").json()
+    assert not body["policy_violations"] and body["proposal"]["customer_reply"] == reply

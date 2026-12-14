@@ -22,7 +22,7 @@ from pydantic import ValidationError
 
 from .erp import ERP
 from .erp_server import build_server
-from .proposal import (APPROVAL_REASONS, NEEDS_APPROVAL, REDIRECT_REASON, SUBMIT_PROPOSAL_TOOL, Proposal, check_policy,
+from .proposal import (APPROVAL_REASONS, NEEDS_APPROVAL, REDIRECT_REASON, SUBMIT_PROPOSAL_TOOL, Proposal, evaluate_policy,
                        drop_stray_fields, reply_problems)
 from .providers import Provider, ProviderError, ToolCall, ToolResult, ToolSpec
 from .redact import Redactor
@@ -122,24 +122,36 @@ class TriageResult:
         """Recheck live and replayed actions before presenting a draft."""
         if self.proposal is None:
             return
-        self.policy_violations = check_policy(self.proposal, customer_id, erp, self.proposal_id)
-        if self.policy_violations:
-            return  # the UI holds the original draft for inspection
+        self.policy_violations, pricing = evaluate_policy(self.proposal, customer_id, erp, self.proposal_id)
+        if self.policy_violations or not pricing:
+            return
         # A model can give a different figure in prose (even in words). Generate the
         # customer-facing credit terms from checked actions, leaving the trace intact.
-        credits = [a for a in self.proposal.actions if a.type == "issue_credit"]
-        if credits:
-            terms = " ".join(f"For order {a.order_id}, we propose a credit of {a.amount_eur:.2f} EUR "
-                             "against the invoice." for a in credits)
-            self.proposal.customer_reply = (
-                f"Thank you for contacting us. {terms} This requires approval. "
-                "We will let you know the outcome. We cannot use bank details supplied by email."
-            )
-        elif self.proposal.category == "pricing_error":
-            self.proposal.customer_reply = (
-                "Thank you for raising this pricing question. A manager will review the invoice "
-                "and let you know the outcome. No credit has been confirmed."
-            )
+        descriptions = {
+            "contact_carrier": "contacting the carrier",
+            "expedite_shipment": "expediting shipment",
+            "reship_order": "sending a replacement",
+            "update_delivery_address": "updating the delivery address",
+        }
+        sentences = ["Thank you for raising this pricing question."]
+        has_credit = False
+        for action in self.proposal.actions:
+            if action.type == "no_action":
+                continue
+            if action.type == "issue_credit":
+                has_credit = True
+                term = f"a credit of {action.amount_eur:.2f} EUR against the invoice"
+            elif action.type == "contact_carrier" and action.new_address:
+                term = "asking the carrier to redirect the shipment"
+            else:
+                term = descriptions[action.type]
+            sentences.append(f"For order {action.order_id}, we propose {term}.")
+        if has_credit:
+            sentences.append("The credit requires approval. We cannot use bank details supplied by email.")
+        else:
+            sentences.append("No credit has been confirmed. Any correction above our limit requires manager review.")
+        sentences.append("We will let you know the outcome.")
+        self.proposal.customer_reply = " ".join(sentences)
 
     def to_dict(self) -> dict[str, Any]:
         proposal = None
