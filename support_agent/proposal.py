@@ -184,12 +184,13 @@ def money(value: Any) -> Decimal:
 
 
 def pricing_correction(order: dict[str, Any], erp: Any, category: Category) -> Decimal | None:
-    """None means an ordinary, correctly priced order with a non-pricing credit."""
+    """None means a non-pricing credit with no ERP indication of an overcharge."""
     prices = erp.price_list_at(order["order_date"])
     applied = order["price_list"]
     if not erp.get_price_list(applied) or not order["lines"]:
         raise ValueError("missing pricing data")
     invoiced = correction = Decimal(0)
+    below_list = False
     for line in order["lines"]:
         qty = line["qty"]
         if type(qty) is not int or qty <= 0:
@@ -201,11 +202,14 @@ def pricing_correction(order: dict[str, Any], erp: Any, category: Category) -> D
                 raise ValueError("ambiguous or conflicting quote")
         invoiced += charged * qty
         if charged < valid:
-            raise ValueError("undercharge requires manual review")
-        correction += (charged - valid) * qty
+            below_list = True
+        else:
+            correction += (charged - valid) * qty
     # Relabelling an expired-list or overpriced order must not bypass verification.
     if not correction and category != "pricing_error" and applied == prices["price_list_id"]:
         return None
+    if below_list:
+        raise ValueError("below-list line requires manual review")
     if not isinstance(order.get("invoice_id"), str) or not order["invoice_id"].strip():
         raise ValueError("missing invoice id")
     if invoiced != money(order["invoice_total_eur"]):

@@ -72,3 +72,16 @@ def test_exact_overcharge_above_cap_still_needs_manager():
     action = {"type": "issue_credit", "order_id": "SO-5009", "amount_eur": 500, "reason": "review"}
     p = Proposal.model_validate(proposal(category="pricing_error", actions=[action]))
     assert any("25%" in problem for problem in check_policy(p, "C-202", ERP()))
+
+
+def test_discount_does_not_block_unrelated_damage_credit_or_offset_an_overcharge():
+    erp = ERP()
+    order = erp._data["orders"]["SO-5006"]
+    order["lines"][0]["unit_price_eur"] = 2
+    order["invoice_total_eur"] = 100
+    assert not check(erp, 5, category="transport_damage", order="SO-5006")
+    assert check(erp, 5, order="SO-5006")
+    order["lines"].append({"sku": "BOX-A4-200", "unit_price_eur": 0.52, "qty": 100})
+    order.update(invoice_id="INV-TEST", invoice_total_eur=152)
+    assert check(erp, 7.50, order="SO-5006")
+    assert check(erp, 10, order="SO-5006")
