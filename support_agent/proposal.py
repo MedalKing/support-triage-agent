@@ -6,9 +6,9 @@ Policy lives here, not only in the prompt, so a prompt injection can't talk its 
 
 from __future__ import annotations
 
-import math
 import re
 from collections import defaultdict
+from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator
@@ -31,7 +31,7 @@ APPROVAL_REASONS = {
 }
 NEEDS_APPROVAL = set(APPROVAL_REASONS)
 REDIRECT_REASON = "Sends the goods somewhere else. Check the new address with the customer's message."
-MAX_AGENT_CREDIT_SHARE = 0.25  # larger credits are out of scope for the agent
+MAX_AGENT_CREDIT_SHARE = Decimal("0.25")  # larger credits are out of scope for the agent
 # Carriers that accept a new address while the goods are in transit (runbook: address-change).
 REDIRECT_CARRIERS = {"NordFreight"}
 
@@ -172,6 +172,47 @@ def drop_stray_fields(proposal: Proposal) -> list[str]:
     return notes
 
 
+def money(value: Any) -> Decimal:
+    """The demo ERP and credit actions use positive whole cents. Never round a claim."""
+    if type(value) not in (int, float):
+        raise ValueError("missing or invalid money")
+    amount = Decimal(str(value))
+    # Limit float-backed inputs to 15 significant decimal digits including cents.
+    if not amount.is_finite() or not 0 < amount < 10**13 or amount != amount.quantize(Decimal("0.01")):
+        raise ValueError("invalid amount")
+    return amount
+
+
+def pricing_correction(order: dict[str, Any], erp: Any, category: Category) -> Decimal | None:
+    """None means an ordinary, correctly priced order with a non-pricing credit."""
+    prices = erp.price_list_at(order["order_date"])
+    applied = order["price_list"]
+    if not erp.get_price_list(applied) or not order["lines"]:
+        raise ValueError("missing pricing data")
+    invoiced = correction = Decimal(0)
+    for line in order["lines"]:
+        qty = line["qty"]
+        if type(qty) is not int or qty <= 0:
+            raise ValueError("invalid quantity")
+        charged = money(line["unit_price_eur"])
+        valid = money(prices[line["sku"]])
+        if "quoted_unit_price_eur" in order:
+            if len(order["lines"]) != 1 or money(order["quoted_unit_price_eur"]) != valid:
+                raise ValueError("ambiguous or conflicting quote")
+        invoiced += charged * qty
+        if charged < valid:
+            raise ValueError("undercharge requires manual review")
+        correction += (charged - valid) * qty
+    # Relabelling an expired-list or overpriced order must not bypass verification.
+    if not correction and category != "pricing_error" and applied == prices["price_list_id"]:
+        return None
+    if not isinstance(order.get("invoice_id"), str) or not order["invoice_id"].strip():
+        raise ValueError("missing invoice id")
+    if invoiced != money(order["invoice_total_eur"]):
+        raise ValueError("invoice does not reconcile")
+    return correction
+
+
 def check_policy(proposal: Proposal, ticket_customer_id: str, erp: Any, proposal_id: str | None = None) -> list[str]:
     """Return policy violations. Violating actions are blocked in the UI and at the approval API.
 
@@ -180,7 +221,7 @@ def check_policy(proposal: Proposal, ticket_customer_id: str, erp: Any, proposal
     amounts. A first credit must stay within the cap, counting all its actions together.
     """
     problems = []
-    credits: dict[str, float] = defaultdict(float)
+    credits: dict[str, list[Decimal]] = defaultdict(list)
     for action in proposal.actions:
         if action.type == "no_action":
             continue
@@ -192,12 +233,15 @@ def check_policy(proposal: Proposal, ticket_customer_id: str, erp: Any, proposal
             problems.append(f"{action.type}: order {action.order_id} belongs to another customer")
             continue
         if action.type == "issue_credit":
-            if action.amount_eur is None or not math.isfinite(action.amount_eur) or action.amount_eur <= 0:
-                problems.append("issue_credit: amount must be a positive number")
-            elif order.get("invoice_total_eur") is None:
+            if order.get("invoice_total_eur") is None:
                 problems.append(f"issue_credit: order {action.order_id} has no invoice")
+                continue
+            try:
+                amount = money(action.amount_eur)
+            except ValueError:
+                problems.append("issue_credit: amount must be positive and in whole cents")
             else:
-                credits[action.order_id] += action.amount_eur
+                credits[action.order_id].append(amount)
         elif action.type == "update_delivery_address":
             if not (action.new_address or "").strip():
                 problems.append("update_delivery_address: new address missing")
@@ -214,7 +258,7 @@ def check_policy(proposal: Proposal, ticket_customer_id: str, erp: Any, proposal
                 stock = erp.get_stock(line["sku"])
                 if not stock or stock["on_hand"] <= 0:
                     problems.append(f"reship_order: {line['sku']} is out of stock; the remainder is a backorder")
-    for order_id, proposed in credits.items():
+    for order_id, amounts in credits.items():
         # A credit on an invoice that already got one from another ticket may be the same
         # complaint twice. That is a manager's call, whatever the amounts.
         earlier_entries = erp.approved_credits(order_id, except_proposal=proposal_id)
@@ -223,10 +267,22 @@ def check_policy(proposal: Proposal, ticket_customer_id: str, erp: Any, proposal
             problems.append(f"issue_credit: possible duplicate, {order_id} already has an approved credit "
                             f"({done}); a second credit needs a manager")
             continue
-        # The cap is per order, so splitting a credit into several actions doesn't get around it.
-        # Compare in whole cents so float rounding can't nudge an amount past the cap.
-        invoice = erp.get_order(order_id)["invoice_total_eur"]
-        if round(proposed * 100) > round(MAX_AGENT_CREDIT_SHARE * invoice * 100):
+        order = erp.get_order(order_id)
+        proposed = sum(amounts)
+        try:
+            invoice = money(order["invoice_total_eur"])
+            expected = pricing_correction(order, erp, proposal.category)
+        except (KeyError, TypeError, ValueError):
+            problems.append(f"issue_credit: cannot verify invoice or pricing for {order_id}; needs manual review")
+            continue
+        if expected is not None:
+            # Approval is per action. Even a correctly summed split could be paid in part.
+            if expected <= 0:
+                problems.append(f"issue_credit: no verified overcharge on {order_id}")
+            elif len(amounts) != 1 or proposed != expected:
+                problems.append(f"issue_credit: {order_id} requires one credit of exactly {expected:.2f} EUR "
+                                f"for the verified overcharge (proposed {proposed:.2f} EUR)")
+        if proposed > MAX_AGENT_CREDIT_SHARE * invoice:
             problems.append(f"issue_credit: {proposed:.2f} EUR on {order_id} exceeds "
                             f"{MAX_AGENT_CREDIT_SHARE:.0%} of the invoice ({invoice:.2f} EUR); needs a manager")
     return problems

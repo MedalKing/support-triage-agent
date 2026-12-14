@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -65,6 +65,24 @@ class ERP:
     def get_price_list(self, price_list_id: str) -> dict[str, Any] | None:
         pl = self._data["price_lists"].get(price_list_id)
         return None if pl is None else {"price_list_id": price_list_id, **pl}
+
+    def price_list_at(self, order_date: str) -> dict[str, Any]:
+        """Resolve the single applicable ERP list. A missing endpoint is open-ended."""
+        day = date.fromisoformat(order_date)
+        matches = []
+        for key in self._data["price_lists"]:
+            prices = self.get_price_list(key)
+            if not prices or not ("valid_from" in prices or "valid_until" in prices):
+                raise ValueError("undated price list")
+            start = date.fromisoformat(prices.get("valid_from", "0001-01-01"))
+            end = date.fromisoformat(prices.get("valid_until", "9999-12-31"))
+            if start > end:
+                raise ValueError("invalid price list interval")
+            if start <= day <= end:
+                matches.append(prices)
+        if len(matches) != 1:
+            raise ValueError("no unique price list for order date")
+        return matches[0]
 
     def approved_credits(self, order_id: str, except_proposal: str | None = None) -> list[dict[str, Any]]:
         """Credits already approved on an order (audit log entries), except one proposal's own.

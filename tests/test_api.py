@@ -95,8 +95,8 @@ def test_unknown_provider_is_a_client_error(client):
 
 
 def test_a_second_credit_on_an_invoice_needs_a_manager_even_when_small(client, monkeypatch):
-    # Within the cap together (20 + 20 of 117.50 EUR), but it may be the same complaint twice.
-    body = triage(client, monkeypatch, {**CREDIT, "amount_eur": 20.0})
+    # A small follow-up still needs a manager, independently of the amount check.
+    body = triage(client, monkeypatch, CREDIT)
     assert approve(client, body["proposal_id"], [0]).status_code == 200
     use_script(monkeypatch, [[("get_order", {"order_id": "SO-5003"})],
                              [("submit_proposal", proposal(category="pricing_error",
@@ -105,18 +105,18 @@ def test_a_second_credit_on_an_invoice_needs_a_manager_even_when_small(client, m
     assert any("possible duplicate" in v for v in second["policy_violations"])
     # The agent could see it coming: the lookup shows the credit already approved.
     seen = [s["detail"]["result"] for s in second["trace"] if s["name"] == "get_order"]
-    assert '"approved_credits": [{"ticket_id": "T-1003", "amount_eur": 20.0}]' in seen[0]
+    assert '"approved_credits": [{"ticket_id": "T-1003", "amount_eur": 60.0}]' in seen[0]
 
 
 def test_a_second_credit_is_refused_at_approval_too(client, monkeypatch):
     # T-1003 and T-1008 are about the same invoice (470 EUR, cap 117.50 EUR).
-    body = triage(client, monkeypatch, {**CREDIT, "amount_eur": 100.0})
+    body = triage(client, monkeypatch, CREDIT)
     assert approve(client, body["proposal_id"], [0]).status_code == 200
     script = [[("get_order", {"order_id": "SO-5003"})],
               [("submit_proposal", proposal(category="pricing_error", actions=[{**CREDIT, "amount_eur": 60.0}]))]]
     use_script(monkeypatch, script)
     second = client.post("/api/tickets/T-1008/triage").json()
-    assert any("possible duplicate" in v and "100.00 EUR on T-1003" in v for v in second["policy_violations"])
+    assert any("possible duplicate" in v and "60.00 EUR on T-1003" in v for v in second["policy_violations"])
     r = client.post("/api/tickets/T-1008/approve",
                     json={"proposal_id": second["proposal_id"], "action_indexes": [0], "approved_by": "reviewer"})
     assert r.status_code == 422
@@ -124,7 +124,7 @@ def test_a_second_credit_is_refused_at_approval_too(client, monkeypatch):
 
 def test_own_approved_credit_is_not_counted_twice(client, monkeypatch):
     carrier = {**CREDIT, "type": "contact_carrier", "amount_eur": None}
-    body = triage(client, monkeypatch, {**CREDIT, "amount_eur": 100.0}, carrier)
+    body = triage(client, monkeypatch, CREDIT, carrier)
     assert approve(client, body["proposal_id"], [0]).status_code == 200
     assert approve(client, body["proposal_id"], [1]).status_code == 200
 
@@ -274,3 +274,34 @@ def test_reopening_an_email_keeps_its_live_run(client, monkeypatch):
     again = client.get("/api/tickets/T-1003/recorded").json()
     assert again["proposal_id"] == body["proposal_id"] and again["applied"] == [0]
     assert again["policy_violations"] == [] and archived(client) == {"T-1003"}
+
+
+@pytest.mark.parametrize("amounts", [(59,), (59.99,), (60.01,), (61,), (59.999,), (20, 40), (30, 29)])
+def test_wrong_or_split_credit_is_held_even_if_only_one_part_is_selected(client, monkeypatch, amounts):
+    body = triage(client, monkeypatch, *[{**CREDIT, "amount_eur": a} for a in amounts])
+    assert body["policy_violations"]
+    assert approve(client, body["proposal_id"], [0]).status_code == 422
+    assert client.get("/api/audit").json() == []
+
+
+def test_stale_recording_rechecked_before_payment_and_on_reopen(client):
+    path = "/api/tickets/T-1003/recorded"
+    body = client.get(path).json()
+    assert not body["policy_violations"]
+    erp = api.sessions[client.cookies[api.COOKIE]].erp
+    erp._data["orders"]["SO-5003"]["quoted_unit_price_eur"] = 2.06
+    erp._data["price_lists"]["PL-2026-Q4"]["BOX-HD-500"] = 2.06
+    assert approve(client, body["proposal_id"], [0]).status_code == 422
+    assert client.get("/api/audit").json() == []
+    assert "58.00 EUR" in str(client.get(path).json()["policy_violations"])
+
+
+def test_live_credit_reply_uses_checked_amount(client, monkeypatch):
+    script = script_for(CREDIT)
+    script[-1][0][1]["customer_reply"] = "We have refunded fifty-nine euros."
+    use_script(monkeypatch, script)
+    body = client.post("/api/tickets/T-1003/triage").json()
+    assert not body["policy_violations"]
+    reply = body["proposal"]["customer_reply"]
+    assert "60.00 EUR" in reply and "approval" in reply and "fifty-nine" not in reply
+    assert client.get("/api/audit").json() == []

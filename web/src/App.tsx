@@ -168,6 +168,11 @@ export default function App() {
       setResult({ ...result, applied: [...result.applied, ...checked] });
       setChecked([]);
     } catch (e) {
+      // A stale proposal may now violate policy. Hide the old draft until rechecked.
+      if (current.current === ticketId) {
+        setResult(null);
+        await run(false, selected);
+      }
       if (current.current === ticketId) setMessage(String(e));
     } finally {
       if (current.current === ticketId) setBusy(false);
@@ -657,9 +662,9 @@ export default function App() {
             )}
 
             <h3>Draft reply</h3>
-            {blocked ? (
+            {blocked || Object.keys(result.declined).length > 0 ? (
               <details>
-                <summary className="muted">Held (policy block) · Show draft</summary>
+                <summary className="muted">Held ({blocked ? "policy block" : "action declined"}) · Show draft</summary>
                 <pre className="reply">{result.proposal.customer_reply}</pre>
               </details>
             ) : (

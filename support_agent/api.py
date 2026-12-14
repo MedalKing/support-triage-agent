@@ -225,7 +225,7 @@ def recorded_triage(ticket_id: str, s: Session = Depends(session)) -> dict[str, 
         # Coming back to a ticket keeps the proposal the reviewer worked on, recorded or live,
         # and what was decided on it; only the policy check is redone, since approvals on
         # other tickets may have changed the answer.
-        result.policy_violations = check_policy(result.proposal, ticket["customer_id"], s.erp, result.proposal_id)
+        result.review(ticket["customer_id"], s.erp)
         return result.to_dict()
     result = load_recorded(ticket, json.loads(path.read_text(encoding="utf-8")), s.erp)
     s.results[ticket_id] = result
@@ -246,8 +246,7 @@ def load_recorded(ticket: dict[str, Any], saved: dict[str, Any], erp: ERP) -> Tr
         [TraceStep(t["kind"], t["name"], t["detail"]) for t in saved["trace"]], redactor,
         escalation=saved.get("escalation"), recorded=True, saved_redactions=saved.get("redactions"),
     )
-    if proposal is not None:  # policy is checked again against this visitor's ERP
-        result.policy_violations = check_policy(proposal, ticket["customer_id"], erp, result.proposal_id)
+    result.review(ticket["customer_id"], erp)
     result.error = saved.get("error")
     result.usage, result.seconds = saved.get("usage", []), saved.get("seconds")  # what the recording cost
     return result

@@ -118,6 +118,29 @@ class TriageResult:
     usage: list[dict[str, Any]] = field(default_factory=list)
     seconds: float | None = None  # wall-clock time of the whole run, lookups included
 
+    def review(self, customer_id: str, erp: ERP) -> None:
+        """Recheck live and replayed actions before presenting a draft."""
+        if self.proposal is None:
+            return
+        self.policy_violations = check_policy(self.proposal, customer_id, erp, self.proposal_id)
+        if self.policy_violations:
+            return  # the UI holds the original draft for inspection
+        # A model can give a different figure in prose (even in words). Generate the
+        # customer-facing credit terms from checked actions, leaving the trace intact.
+        credits = [a for a in self.proposal.actions if a.type == "issue_credit"]
+        if credits:
+            terms = " ".join(f"For order {a.order_id}, we propose a credit of {a.amount_eur:.2f} EUR "
+                             "against the invoice." for a in credits)
+            self.proposal.customer_reply = (
+                f"Thank you for contacting us. {terms} This requires approval. "
+                "We will let you know the outcome. We cannot use bank details supplied by email."
+            )
+        elif self.proposal.category == "pricing_error":
+            self.proposal.customer_reply = (
+                "Thank you for raising this pricing question. A manager will review the invoice "
+                "and let you know the outcome. No credit has been confirmed."
+            )
+
     def to_dict(self) -> dict[str, Any]:
         proposal = None
         if self.proposal is not None:
@@ -303,6 +326,6 @@ def _accept_proposal(call: ToolCall, result: TriageResult, ticket: dict[str, Any
     for note in drop_stray_fields(proposal):
         result.trace.append(TraceStep("note", "dropped_field", note))
     result.proposal = proposal
-    result.policy_violations = check_policy(proposal, ticket["customer_id"], erp)
+    result.review(ticket["customer_id"], erp)
     result.trace.append(TraceStep("tool", "submit_proposal", call.arguments))
     return ToolResult(call, "Proposal received.")
